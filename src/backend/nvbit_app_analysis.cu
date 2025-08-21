@@ -10,6 +10,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <chrono>
 
 
 /* nvbit interface file */
@@ -39,8 +40,12 @@ uint64_t nvbit_previous_launch_id = 0;
 uint64_t nvbit_kernel_launch_id = 0;
 uint32_t nvbit_sample_rate = 1;
 
+static double _trace_collection_time = 0.0;
+static double _trace_transfer_time = 0.0;
+static double _trace_analysis_time = 0.0;
 
-
+static std::chrono::time_point<std::chrono::system_clock> _trace_collection_start_time;
+static std::chrono::time_point<std::chrono::system_clock> _trace_collection_end_time;
 
 #define CHANNEL_SIZE (1l << 20)
 
@@ -117,6 +122,7 @@ void app_analysis_nvbit_at_init() {
     PRINT("%s\n", pad.c_str());
 
 
+    _trace_collection_start_time = std::chrono::system_clock::now();
     /* set mutex as recursive */
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);
@@ -439,6 +445,9 @@ void* recv_thread_fun(void* args) {
     pthread_mutex_unlock(&mutex);
     char* recv_buffer = (char*)malloc(CHANNEL_SIZE);
 
+    double tmp_trace_analysis_time = 0.0;
+    auto trace_transfer_start_time = std::chrono::system_clock::now();
+
     while (ctx_state->recv_thread_done == RecvThreadState::WORKING) {
         /* receive buffer from channel */
         uint32_t num_recv_bytes = ch_host->recv(recv_buffer, CHANNEL_SIZE);
@@ -470,7 +479,10 @@ void* recv_thread_fun(void* args) {
                         nvbit_num_mem_accesses == 0 ? 1 : nvbit_num_mem_accesses);
                 }
                 nvbit_num_mem_accesses++;
+                auto trace_analysis_start_time = std::chrono::system_clock::now();
                 yosemite_gpu_data_analysis((void*)ma, ma->size);
+                auto trace_analysis_end_time = std::chrono::system_clock::now();
+                tmp_trace_analysis_time += std::chrono::duration<double>(trace_analysis_end_time - trace_analysis_start_time).count();
 
                 /*
                 std::stringstream ss;
@@ -493,6 +505,10 @@ void* recv_thread_fun(void* args) {
             }
         }
     }
+    auto trace_transfer_end_time = std::chrono::system_clock::now();
+    _trace_transfer_time += std::chrono::duration<double>(trace_transfer_end_time - trace_transfer_start_time).count() - tmp_trace_analysis_time;
+    _trace_analysis_time += tmp_trace_analysis_time;
+
     free(recv_buffer);
     ctx_state->recv_thread_done = RecvThreadState::FINISHED;
     return NULL;
@@ -545,7 +561,19 @@ void app_analysis_nvbit_at_term() {
     ma.grid_launch_id = grid_launch_id+1;
     yosemite_gpu_data_analysis((void*)&ma, 0);
 
+    _trace_collection_end_time = std::chrono::system_clock::now();
+    _trace_collection_time += std::chrono::duration<double>(_trace_collection_end_time - _trace_collection_start_time).count();
+    _trace_collection_time -= _trace_transfer_time;
+    _trace_collection_time -= _trace_analysis_time;
+
     yosemite_terminate();
+
+    fprintf(stdout, "================================================================================\n");
+    fprintf(stdout, "[NVBIT INFO] Trace collection time: %f seconds\n", _trace_collection_time);
+    fprintf(stdout, "[NVBIT INFO] Trace transfer time: %f seconds\n", _trace_transfer_time);
+    fprintf(stdout, "[NVBIT INFO] Trace analysis time: %f seconds\n", _trace_analysis_time);
+    fprintf(stdout, "================================================================================\n");
+    fflush(stdout);
 }
 
 }  // namespace yosemite_app_analysis
