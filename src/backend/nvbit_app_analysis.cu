@@ -26,7 +26,7 @@
 
 namespace yosemite_app_analysis {
 
-#define NVBIT_VERBOSE 1
+#define NVBIT_VERBOSE 0
 
 #if NVBIT_VERBOSE
 #define PRINT(...) do { fprintf(stdout, __VA_ARGS__); fflush(stdout); } while (0)
